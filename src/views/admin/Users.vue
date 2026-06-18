@@ -6,19 +6,25 @@ import { adminAPI } from '@/api/admin'
 import type { AdminUser, AdminMemberLevel } from '@/api/types'
 import IdCell from '@/components/IdCell.vue'
 import { userStatusClass, userStatusLabel } from '@/utils/status'
-import { formatDate, formatMoney, getLocalizedText } from '@/utils/format'
+import { formatDate, formatMoney, getLocalizedText, toRFC3339 } from '@/utils/format'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
+import { toggleArrayMember } from '@/lib/utils'
 import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogHeader, DialogScrollContent, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import TableSkeleton from '@/components/TableSkeleton.vue'
+import ListPagination from '@/components/ListPagination.vue'
+import { useListRefresh, type ListFetchOptions } from '@/composables/useListRefresh'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { confirmAction } from '@/utils/confirm'
 import { useFormValidation, rules } from '@/composables/useFormValidation'
+import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-vue-next'
 
 const { t } = useI18n()
 const loading = ref(true)
+const { refreshing, refreshList } = useListRefresh()
 const users = ref<AdminUser[]>([])
 const selectedIds = ref<number[]>([])
 const adminPath = import.meta.env.VITE_ADMIN_PATH || ''
@@ -28,8 +34,8 @@ const pagination = ref({
   total: 0,
   total_page: 1,
 })
-const jumpPage = ref('')
 const filters = reactive({
+  userId: '',
   keyword: '',
   status: '__all__',
   createdFrom: '',
@@ -38,6 +44,28 @@ const filters = reactive({
   lastLoginTo: '',
 })
 const normalizeFilterValue = (value: string) => (value === '__all__' ? '' : value)
+
+// 可排序列 + 三态排序状态（by 为空 = 默认 id 倒序）
+type SortColumn = 'wallet_balance' | 'created_at' | 'last_login_at'
+type SortDirection = '' | 'asc' | 'desc'
+const sort = reactive<{ by: SortColumn | ''; order: SortDirection }>({ by: '', order: '' })
+
+// 三态循环：无 → 降序 → 升序 → 无；点击其它列直接切到该列降序
+const nextSortState = (
+  current: { by: SortColumn | ''; order: SortDirection },
+  column: SortColumn,
+): { by: SortColumn | ''; order: SortDirection } => {
+  if (current.by !== column) return { by: column, order: 'desc' }
+  if (current.order === 'desc') return { by: column, order: 'asc' }
+  return { by: '', order: '' }
+}
+
+const toggleSort = (column: SortColumn) => {
+  const next = nextSortState(sort, column)
+  sort.by = next.by
+  sort.order = next.order
+  fetchUsers(1)
+}
 
 const showModal = ref(false)
 const submitting = ref(false)
@@ -49,6 +77,7 @@ const form = reactive({
   nickname: '',
   password: '',
   locale: 'zh-CN',
+  email_verified: 'unverified',
   status: 'active',
   admin_note: '',
 })
@@ -58,26 +87,29 @@ const { errors: formErrors, validate, clearErrors } = useFormValidation({
   nickname: [rules.required('This field is required')],
 })
 
-const fetchUsers = async (page = 1) => {
-  loading.value = true
+const fetchUsers = async (page = 1, options: ListFetchOptions = {}) => {
+  if (!options.preserveRows) loading.value = true
   try {
     const response = await adminAPI.getUsers({
       page,
       page_size: pagination.value.page_size,
+      user_id: filters.userId || undefined,
       keyword: filters.keyword || undefined,
       status: normalizeFilterValue(filters.status) || undefined,
-      created_from: filters.createdFrom || undefined,
-      created_to: filters.createdTo || undefined,
-      last_login_from: filters.lastLoginFrom || undefined,
-      last_login_to: filters.lastLoginTo || undefined,
+      created_from: toRFC3339(filters.createdFrom),
+      created_to: toRFC3339(filters.createdTo),
+      last_login_from: toRFC3339(filters.lastLoginFrom),
+      last_login_to: toRFC3339(filters.lastLoginTo),
+      sort_by: sort.by || undefined,
+      sort_order: sort.by ? sort.order : undefined,
     })
     users.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
     selectedIds.value = []
   } catch {
-    users.value = []
+    if (!options.preserveRows) users.value = []
   } finally {
-    loading.value = false
+    if (!options.preserveRows) loading.value = false
   }
 }
 
@@ -121,10 +153,11 @@ const handleSearch = () => {
 const debouncedSearch = useDebounceFn(handleSearch, 300)
 
 const refresh = () => {
-  fetchUsers(pagination.value.page)
+  refreshList(() => fetchUsers(pagination.value.page, { preserveRows: true }))
 }
 
 const resetFilters = () => {
+  filters.userId = ''
   filters.keyword = ''
   filters.status = '__all__'
   filters.createdFrom = ''
@@ -149,6 +182,10 @@ const toggleSelectAll = () => {
   selectedIds.value = users.value.map((item) => item.id)
 }
 
+const toggleUserSelected = (id: number, v: boolean | 'indeterminate') => {
+  toggleArrayMember(selectedIds, id, v)
+}
+
 const batchUpdateStatus = async (status: string) => {
   if (selectedIds.value.length === 0) return
   const confirmed = await confirmAction(t('admin.users.batch.confirm', { count: selectedIds.value.length }))
@@ -169,13 +206,12 @@ const changePage = (page: number) => {
   fetchUsers(page)
 }
 
-const jumpToPage = () => {
-  if (!jumpPage.value) return
-  const raw = Number(jumpPage.value)
-  if (Number.isNaN(raw)) return
-  const target = Math.min(Math.max(Math.floor(raw), 1), pagination.value.total_page)
-  if (target === pagination.value.page) return
-  changePage(target)
+const pageSizeOptions = [10, 20, 50, 100]
+
+const changePageSize = (size: number) => {
+  if (size === pagination.value.page_size) return
+  pagination.value.page_size = size
+  fetchUsers(1)
 }
 
 const openEditModal = (user: AdminUser) => {
@@ -184,6 +220,7 @@ const openEditModal = (user: AdminUser) => {
   form.nickname = user.display_name || ''
   form.password = ''
   form.locale = user.locale || 'zh-CN'
+  form.email_verified = user.email_verified_at ? 'verified' : 'unverified'
   form.status = user.status || 'active'
   form.admin_note = (user.admin_note as string) || ''
   error.value = ''
@@ -208,6 +245,7 @@ const handleSubmit = async () => {
       nickname: form.nickname,
       password: form.password || undefined,
       locale: form.locale,
+      email_verified: form.email_verified === 'verified',
       status: form.status,
       admin_note: form.admin_note,
     })
@@ -248,6 +286,9 @@ onMounted(() => {
 
     <div class="rounded-xl border border-border bg-card p-4 shadow-sm">
       <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+        <div class="w-full md:w-32">
+          <Input v-model="filters.userId" :placeholder="t('admin.users.filterUserId')" @update:modelValue="debouncedSearch" />
+        </div>
         <div class="w-full md:w-64">
           <Input v-model="filters.keyword" :placeholder="t('admin.users.filterKeyword')" @update:modelValue="debouncedSearch" />
         </div>
@@ -267,7 +308,7 @@ onMounted(() => {
           <span class="text-xs text-muted-foreground whitespace-nowrap">{{ t('admin.users.filterCreatedRange') }}</span>
           <Input
             v-model="filters.createdFrom"
-            type="date"
+            type="datetime-local"
             class="h-9 w-full md:w-auto"
             :placeholder="t('admin.users.filterCreatedFrom')"
             @update:modelValue="handleSearch"
@@ -275,7 +316,7 @@ onMounted(() => {
           <span class="hidden text-muted-foreground md:inline">-</span>
           <Input
             v-model="filters.createdTo"
-            type="date"
+            type="datetime-local"
             class="h-9 w-full md:w-auto"
             :placeholder="t('admin.users.filterCreatedTo')"
             @update:modelValue="handleSearch"
@@ -285,7 +326,7 @@ onMounted(() => {
           <span class="text-xs text-muted-foreground whitespace-nowrap">{{ t('admin.users.filterLastLoginRange') }}</span>
           <Input
             v-model="filters.lastLoginFrom"
-            type="date"
+            type="datetime-local"
             class="h-9 w-full md:w-auto"
             :placeholder="t('admin.users.filterLastLoginFrom')"
             @update:modelValue="handleSearch"
@@ -293,7 +334,7 @@ onMounted(() => {
           <span class="hidden text-muted-foreground md:inline">-</span>
           <Input
             v-model="filters.lastLoginTo"
-            type="date"
+            type="datetime-local"
             class="h-9 w-full md:w-auto"
             :placeholder="t('admin.users.filterLastLoginTo')"
             @update:modelValue="handleSearch"
@@ -302,7 +343,7 @@ onMounted(() => {
         <div class="hidden flex-1 sm:block"></div>
         <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
           <Button size="sm" variant="outline" class="w-full sm:w-auto" @click="resetFilters">{{ t('admin.common.reset') }}</Button>
-          <Button size="sm" class="w-full sm:w-auto" @click="refresh">{{ t('admin.common.refresh') }}</Button>
+          <Button size="sm" class="w-full sm:w-auto" :disabled="refreshing" @click="refresh">{{ t('admin.common.refresh') }}</Button>
         </div>
       </div>
     </div>
@@ -312,17 +353,59 @@ onMounted(() => {
         <TableHeader class="border-b border-border bg-muted/40 text-xs uppercase text-muted-foreground">
           <TableRow>
             <TableHead class="px-6 py-3">
-              <input type="checkbox" :checked="allSelected" class="h-4 w-4 accent-primary" @change="toggleSelectAll" />
+              <Checkbox :model-value="allSelected" @update:model-value="toggleSelectAll" />
             </TableHead>
             <TableHead class="px-6 py-3">{{ t('admin.users.table.id') }}</TableHead>
             <TableHead class="px-6 py-3 min-w-[140px]">{{ t('admin.users.table.email') }}</TableHead>
             <TableHead class="px-6 py-3 min-w-[160px]">{{ t('admin.users.table.nickname') }}</TableHead>
             <TableHead class="px-6 py-3">{{ t('admin.users.table.status') }}</TableHead>
             <TableHead class="px-6 py-3">{{ t('admin.users.table.locale') }}</TableHead>
-            <TableHead class="px-6 py-3">{{ t('admin.users.table.walletBalance') }}</TableHead>
+            <TableHead
+              class="px-6 py-3"
+              :aria-sort="sort.by === 'wallet_balance' ? (sort.order === 'asc' ? 'ascending' : 'descending') : 'none'"
+            >
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 uppercase transition-colors hover:text-foreground"
+                @click="toggleSort('wallet_balance')"
+              >
+                {{ t('admin.users.table.walletBalance') }}
+                <ArrowUp v-if="sort.by === 'wallet_balance' && sort.order === 'asc'" class="h-3.5 w-3.5" />
+                <ArrowDown v-else-if="sort.by === 'wallet_balance' && sort.order === 'desc'" class="h-3.5 w-3.5" />
+                <ChevronsUpDown v-else class="h-3.5 w-3.5 opacity-40" />
+              </button>
+            </TableHead>
             <TableHead class="px-6 py-3 min-w-[140px]">{{ t('admin.users.table.memberLevel') }}</TableHead>
-            <TableHead class="px-6 py-3">{{ t('admin.users.table.createdAt') }}</TableHead>
-            <TableHead class="px-6 py-3">{{ t('admin.users.table.lastLoginAt') }}</TableHead>
+            <TableHead
+              class="px-6 py-3"
+              :aria-sort="sort.by === 'created_at' ? (sort.order === 'asc' ? 'ascending' : 'descending') : 'none'"
+            >
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 uppercase transition-colors hover:text-foreground"
+                @click="toggleSort('created_at')"
+              >
+                {{ t('admin.users.table.createdAt') }}
+                <ArrowUp v-if="sort.by === 'created_at' && sort.order === 'asc'" class="h-3.5 w-3.5" />
+                <ArrowDown v-else-if="sort.by === 'created_at' && sort.order === 'desc'" class="h-3.5 w-3.5" />
+                <ChevronsUpDown v-else class="h-3.5 w-3.5 opacity-40" />
+              </button>
+            </TableHead>
+            <TableHead
+              class="px-6 py-3"
+              :aria-sort="sort.by === 'last_login_at' ? (sort.order === 'asc' ? 'ascending' : 'descending') : 'none'"
+            >
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 uppercase transition-colors hover:text-foreground"
+                @click="toggleSort('last_login_at')"
+              >
+                {{ t('admin.users.table.lastLoginAt') }}
+                <ArrowUp v-if="sort.by === 'last_login_at' && sort.order === 'asc'" class="h-3.5 w-3.5" />
+                <ArrowDown v-else-if="sort.by === 'last_login_at' && sort.order === 'desc'" class="h-3.5 w-3.5" />
+                <ChevronsUpDown v-else class="h-3.5 w-3.5 opacity-40" />
+              </button>
+            </TableHead>
             <TableHead class="px-6 py-3 min-w-[120px]">{{ t('admin.users.table.adminNote') }}</TableHead>
             <TableHead class="px-6 py-3 min-w-[140px] text-right">{{ t('admin.users.table.action') }}</TableHead>
           </TableRow>
@@ -338,7 +421,7 @@ onMounted(() => {
           </TableRow>
           <TableRow v-for="user in users" :key="user.id" class="hover:bg-muted/30">
             <TableCell class="px-6 py-4">
-              <input type="checkbox" :value="user.id" v-model="selectedIds" class="h-4 w-4 accent-primary" />
+              <Checkbox :model-value="selectedIds.includes(user.id)" @update:model-value="(v) => toggleUserSelected(user.id, v)" />
             </TableCell>
             <TableCell class="px-6 py-4">
               <IdCell :value="user.id" />
@@ -370,14 +453,16 @@ onMounted(() => {
         </TableBody>
       </Table>
 
-      <div
-        v-if="pagination.total_page > 1"
-        class="flex flex-wrap items-center justify-between gap-3 border-t border-border px-6 py-4"
+      <ListPagination
+        :page="pagination.page"
+        :total-page="pagination.total_page"
+        :total="pagination.total"
+        :page-size="pagination.page_size"
+        :page-size-options="pageSizeOptions"
+        @change-page="changePage"
+        @change-page-size="changePageSize"
       >
-        <div class="flex items-center gap-3">
-          <span class="text-xs text-muted-foreground">
-            {{ t('admin.common.pageInfo', { total: pagination.total, page: pagination.page, totalPage: pagination.total_page }) }}
-          </span>
+        <template #actions>
           <div v-if="selectedIds.length > 0" class="flex items-center gap-2">
             <Button
               size="sm"
@@ -396,37 +481,8 @@ onMounted(() => {
               {{ t('admin.users.batch.disable') }}
             </Button>
           </div>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="flex items-center gap-2">
-            <Input
-              v-model="jumpPage"
-              type="number"
-              min="1"
-              :max="pagination.total_page"
-              class="h-8 w-20"
-              :placeholder="t('admin.common.jumpPlaceholder')"
-            />
-            <Button variant="outline" size="sm" class="h-8" @click="jumpToPage">
-              {{ t('admin.common.jumpTo') }}
-            </Button>
-          </div>
-          <div class="flex items-center gap-2">
-            <Button variant="outline" size="sm" class="h-8" :disabled="pagination.page <= 1" @click="changePage(pagination.page - 1)">
-              {{ t('admin.common.prevPage') }}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              class="h-8"
-              :disabled="pagination.page >= pagination.total_page"
-              @click="changePage(pagination.page + 1)"
-            >
-              {{ t('admin.common.nextPage') }}
-            </Button>
-          </div>
-        </div>
-      </div>
+        </template>
+      </ListPagination>
     </div>
 
     <Dialog v-model:open="showModal" @update:open="(value) => { if (!value) closeModal() }">
@@ -461,6 +517,18 @@ onMounted(() => {
                   <SelectItem value="zh-CN">{{ t('admin.common.lang.zhCN') }}</SelectItem>
                   <SelectItem value="zh-TW">{{ t('admin.common.lang.zhTW') }}</SelectItem>
                   <SelectItem value="en-US">{{ t('admin.common.lang.enUS') }}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.users.form.emailVerifiedStatus') }}</label>
+              <Select v-model="form.email_verified">
+                <SelectTrigger class="h-9 w-full">
+                  <SelectValue :placeholder="t('admin.users.emailVerification.verified')" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="verified">{{ t('admin.users.emailVerification.verified') }}</SelectItem>
+                  <SelectItem value="unverified">{{ t('admin.users.emailVerification.unverified') }}</SelectItem>
                 </SelectContent>
               </Select>
             </div>

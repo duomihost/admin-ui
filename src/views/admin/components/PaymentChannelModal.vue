@@ -4,9 +4,12 @@ import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import type { AdminMemberLevel } from '@/api/types'
 import { getLocalizedText } from '@/utils/format'
+import { resolveOkpayChannelTypeFromConfig } from '@/utils/paymentChannelDisplay'
 import MediaPicker from '@/components/admin/MediaPicker.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogScrollContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -127,11 +130,22 @@ const wechatConfig = reactive({
   exchange_rate: '',
 })
 
-const epusdtConfig = reactive({
+const bepusdtConfig = reactive({
   gateway_url: '',
   auth_token: '',
   trade_type: 'usdt.trc20',
   fiat: 'CNY',
+  notify_url: '',
+  return_url: '',
+})
+
+const epusdtConfig = reactive({
+  gateway_url: '',
+  pid: '',
+  secret_key: '',
+  token: 'usdt',
+  network: 'tron',
+  currency: 'cny',
   notify_url: '',
   return_url: '',
 })
@@ -155,6 +169,16 @@ const okpayConfig = reactive({
   display_name: '',
 })
 
+const dujiaopayConfig = reactive({
+  api_base_url: 'https://www.dujiaopay.com',
+  api_key_id: '',
+  api_secret: '',
+  webhook_secret: '',
+  fiat_currency: 'CNY',
+  success_url: '',
+  cancel_url: '',
+})
+
 const epayChannelOptions = [
   { value: 'wechat', label: 'admin.paymentChannels.channelTypes.wechat' },
   { value: 'alipay', label: 'admin.paymentChannels.channelTypes.alipay' },
@@ -168,7 +192,7 @@ const officialChannelOptions = [
   { value: 'wechat', label: 'admin.paymentChannels.channelTypes.wechat' },
 ]
 
-const epusdtChannelOptions = [
+const bepusdtChannelOptions = [
   { value: 'usdt-trc20', label: 'admin.paymentChannels.channelTypes.usdtTrc20' },
   { value: 'usdc-trc20', label: 'admin.paymentChannels.channelTypes.usdcTrc20' },
   { value: 'trx', label: 'admin.paymentChannels.channelTypes.trx' },
@@ -179,10 +203,32 @@ const okpayChannelOptions = [
   { value: 'trx', label: 'admin.paymentChannels.channelTypes.trx' },
 ]
 
+const dujiaopayChannelOptions = [
+  { value: 'tron-usdt', label: 'admin.paymentChannels.channelTypes.tronUsdt' },
+  { value: 'tron-trx', label: 'admin.paymentChannels.channelTypes.tronTrx' },
+  { value: 'ethereum-usdt', label: 'admin.paymentChannels.channelTypes.ethereumUsdt' },
+  { value: 'ethereum-usdc', label: 'admin.paymentChannels.channelTypes.ethereumUsdc' },
+  { value: 'ethereum-eth', label: 'admin.paymentChannels.channelTypes.ethereumEth' },
+  { value: 'bsc-usdt', label: 'admin.paymentChannels.channelTypes.bscUsdt' },
+  { value: 'bsc-bnb', label: 'admin.paymentChannels.channelTypes.bscBnb' },
+  { value: 'polygon-usdc', label: 'admin.paymentChannels.channelTypes.polygonUsdc' },
+  { value: 'polygon-usdt0', label: 'admin.paymentChannels.channelTypes.polygonUsdt0' },
+  { value: 'base-usdc', label: 'admin.paymentChannels.channelTypes.baseUsdc' },
+  { value: 'arbitrum-usdc', label: 'admin.paymentChannels.channelTypes.arbitrumUsdc' },
+  { value: 'arbitrum-usdt0', label: 'admin.paymentChannels.channelTypes.arbitrumUsdt0' },
+  { value: 'plasma-usdt0', label: 'admin.paymentChannels.channelTypes.plasmaUsdt0' },
+  { value: 'x-layer-usdt0', label: 'admin.paymentChannels.channelTypes.xLayerUsdt0' },
+  { value: 'solana-usdc', label: 'admin.paymentChannels.channelTypes.solanaUsdc' },
+  { value: 'solana-usdt', label: 'admin.paymentChannels.channelTypes.solanaUsdt' },
+  { value: 'aptos-usdc', label: 'admin.paymentChannels.channelTypes.aptosUsdc' },
+  { value: 'aptos-usdt', label: 'admin.paymentChannels.channelTypes.aptosUsdt' },
+]
+
 const channelOptions = [
   ...epayChannelOptions,
   ...officialChannelOptions,
   ...okpayChannelOptions,
+  ...dujiaopayChannelOptions,
 ]
 
 const paymentTypeOptions = computed(() => [
@@ -209,11 +255,17 @@ const formChannelOptions = computed(() => {
   if (form.provider_type === 'official') {
     return officialChannelOptions
   }
+  if (form.provider_type === 'bepusdt') {
+    return bepusdtChannelOptions
+  }
   if (form.provider_type === 'epusdt') {
-    return epusdtChannelOptions
+    return bepusdtChannelOptions
   }
   if (form.provider_type === 'okpay') {
     return okpayChannelOptions
+  }
+  if (form.provider_type === 'dujiaopay') {
+    return dujiaopayChannelOptions
   }
   return channelOptions
 })
@@ -222,6 +274,11 @@ const interactionModeOptions = computed(() => {
   if (form.provider_type === 'epay') {
     return [
       { value: 'qr', label: 'admin.paymentChannels.interactionModes.qr' },
+      { value: 'redirect', label: 'admin.paymentChannels.interactionModes.redirect' },
+    ]
+  }
+  if (form.provider_type === 'bepusdt') {
+    return [
       { value: 'redirect', label: 'admin.paymentChannels.interactionModes.redirect' },
     ]
   }
@@ -237,6 +294,12 @@ const interactionModeOptions = computed(() => {
     ]
   }
   if (form.provider_type === 'okpay') {
+    return [
+      { value: 'qr', label: 'admin.paymentChannels.interactionModes.qr' },
+      { value: 'redirect', label: 'admin.paymentChannels.interactionModes.redirect' },
+    ]
+  }
+  if (form.provider_type === 'dujiaopay') {
     return [
       { value: 'qr', label: 'admin.paymentChannels.interactionModes.qr' },
       { value: 'redirect', label: 'admin.paymentChannels.interactionModes.redirect' },
@@ -344,11 +407,22 @@ const resetWechatConfig = () => {
   wechatConfig.exchange_rate = ''
 }
 
+const resetBepusdtConfig = () => {
+  bepusdtConfig.gateway_url = ''
+  bepusdtConfig.auth_token = ''
+  bepusdtConfig.trade_type = 'usdt.trc20'
+  bepusdtConfig.fiat = 'CNY'
+  bepusdtConfig.notify_url = 'https://api.yourdomain.com/api/v1/payments/callback'
+  bepusdtConfig.return_url = 'https://yourdomain.com/pay'
+}
+
 const resetEpusdtConfig = () => {
   epusdtConfig.gateway_url = ''
-  epusdtConfig.auth_token = ''
-  epusdtConfig.trade_type = 'usdt.trc20'
-  epusdtConfig.fiat = 'CNY'
+  epusdtConfig.pid = ''
+  epusdtConfig.secret_key = ''
+  epusdtConfig.token = 'usdt'
+  epusdtConfig.network = 'tron'
+  epusdtConfig.currency = 'cny'
   epusdtConfig.notify_url = 'https://api.yourdomain.com/api/v1/payments/callback'
   epusdtConfig.return_url = 'https://yourdomain.com/pay'
 }
@@ -372,15 +446,27 @@ const resetOkpayConfig = () => {
   okpayConfig.display_name = ''
 }
 
+const resetDujiaoPayConfig = () => {
+  dujiaopayConfig.api_base_url = 'https://www.dujiaopay.com'
+  dujiaopayConfig.api_key_id = ''
+  dujiaopayConfig.api_secret = ''
+  dujiaopayConfig.webhook_secret = ''
+  dujiaopayConfig.fiat_currency = 'CNY'
+  dujiaopayConfig.success_url = 'https://yourdomain.com/pay'
+  dujiaopayConfig.cancel_url = 'https://yourdomain.com/pay'
+}
+
 const resetAllConfigs = () => {
   resetEpayConfig()
   resetPaypalConfig()
   resetStripeConfig()
   resetAlipayConfig()
   resetWechatConfig()
+  resetBepusdtConfig()
   resetEpusdtConfig()
   resetTokenpayConfig()
   resetOkpayConfig()
+  resetDujiaoPayConfig()
 }
 
 // --- Apply functions ---
@@ -456,11 +542,22 @@ const applyWechatConfig = (raw: Record<string, unknown>) => {
   wechatConfig.exchange_rate = String(raw.exchange_rate || '')
 }
 
+const applyBepusdtConfig = (raw: Record<string, unknown>) => {
+  bepusdtConfig.gateway_url = String(raw.gateway_url || '')
+  bepusdtConfig.auth_token = String(raw.auth_token || '')
+  bepusdtConfig.trade_type = String(raw.trade_type || 'usdt.trc20')
+  bepusdtConfig.fiat = String(raw.fiat || 'CNY')
+  bepusdtConfig.notify_url = String(raw.notify_url || '')
+  bepusdtConfig.return_url = String(raw.return_url || '')
+}
+
 const applyEpusdtConfig = (raw: Record<string, unknown>) => {
   epusdtConfig.gateway_url = String(raw.gateway_url || '')
-  epusdtConfig.auth_token = String(raw.auth_token || '')
-  epusdtConfig.trade_type = String(raw.trade_type || 'usdt.trc20')
-  epusdtConfig.fiat = String(raw.fiat || 'CNY')
+  epusdtConfig.pid = String(raw.pid || '')
+  epusdtConfig.secret_key = String(raw.secret_key || '')
+  epusdtConfig.token = String(raw.token || 'usdt')
+  epusdtConfig.network = String(raw.network || 'tron')
+  epusdtConfig.currency = String(raw.currency || 'cny')
   epusdtConfig.notify_url = String(raw.notify_url || '')
   epusdtConfig.return_url = String(raw.return_url || '')
 }
@@ -482,6 +579,16 @@ const applyOkpayConfig = (raw: Record<string, unknown>) => {
   okpayConfig.return_url = String(raw.return_url || '')
   okpayConfig.callback_url = String(raw.callback_url || '')
   okpayConfig.display_name = String(raw.display_name || '')
+}
+
+const applyDujiaoPayConfig = (raw: Record<string, unknown>) => {
+  dujiaopayConfig.api_base_url = String(raw.api_base_url || 'https://www.dujiaopay.com')
+  dujiaopayConfig.api_key_id = String(raw.api_key_id || '')
+  dujiaopayConfig.api_secret = String(raw.api_secret || '')
+  dujiaopayConfig.webhook_secret = String(raw.webhook_secret || '')
+  dujiaopayConfig.fiat_currency = String(raw.fiat_currency || 'CNY').toUpperCase()
+  dujiaopayConfig.success_url = String(raw.success_url || '')
+  dujiaopayConfig.cancel_url = String(raw.cancel_url || '')
 }
 
 // --- Build functions ---
@@ -602,30 +709,43 @@ const buildWechatConfig = () => {
   return config
 }
 
-const buildEpusdtConfig = () => {
+const buildBepusdtConfig = () => {
   const config: Record<string, unknown> = {}
 
   // Required fields
-  config.gateway_url = String(epusdtConfig.gateway_url || '').trim()
-  config.auth_token = String(epusdtConfig.auth_token || '').trim()
+  config.gateway_url = String(bepusdtConfig.gateway_url || '').trim()
+  config.auth_token = String(bepusdtConfig.auth_token || '').trim()
 
   // notify_url and return_url: ensure always have value
-  const notifyUrl = String(epusdtConfig.notify_url || '').trim()
-  const returnUrl = String(epusdtConfig.return_url || '').trim()
+  const notifyUrl = String(bepusdtConfig.notify_url || '').trim()
+  const returnUrl = String(bepusdtConfig.return_url || '').trim()
 
   config.notify_url = notifyUrl || 'https://api.yourdomain.com/api/v1/payments/callback'
   config.return_url = returnUrl || 'https://yourdomain.com/pay'
 
   // Optional fields
-  const tradeType = String(epusdtConfig.trade_type || '').trim()
+  const tradeType = String(bepusdtConfig.trade_type || '').trim()
   if (tradeType !== '') {
     config.trade_type = tradeType
   }
-  const fiat = String(epusdtConfig.fiat || '').trim()
+  const fiat = String(bepusdtConfig.fiat || '').trim()
   if (fiat !== '') {
     config.fiat = fiat
   }
 
+  return config
+}
+
+const buildEpusdtConfig = () => {
+  const config: Record<string, unknown> = {}
+  config.gateway_url = String(epusdtConfig.gateway_url || '').trim()
+  config.pid = String(epusdtConfig.pid || '').trim()
+  config.secret_key = String(epusdtConfig.secret_key || '').trim()
+  config.token = String(epusdtConfig.token || '').trim().toLowerCase()
+  config.network = String(epusdtConfig.network || '').trim().toLowerCase()
+  config.currency = String(epusdtConfig.currency || '').trim().toLowerCase()
+  config.notify_url = String(epusdtConfig.notify_url || '').trim()
+  config.return_url = String(epusdtConfig.return_url || '').trim()
   return config
 }
 
@@ -669,6 +789,27 @@ const buildOkpayConfig = () => {
   return config
 }
 
+const buildDujiaoPayConfig = () => {
+  const config: Record<string, unknown> = {}
+  const setIfNotEmpty = (key: string, value: string) => {
+    const trimmed = String(value || '').trim()
+    if (trimmed !== '') {
+      config[key] = trimmed
+    }
+  }
+  setIfNotEmpty('api_base_url', dujiaopayConfig.api_base_url)
+  setIfNotEmpty('api_key_id', dujiaopayConfig.api_key_id)
+  setIfNotEmpty('api_secret', dujiaopayConfig.api_secret)
+  setIfNotEmpty('webhook_secret', dujiaopayConfig.webhook_secret)
+  setIfNotEmpty('fiat_currency', dujiaopayConfig.fiat_currency.toUpperCase())
+  setIfNotEmpty('success_url', dujiaopayConfig.success_url)
+  setIfNotEmpty('cancel_url', dujiaopayConfig.cancel_url)
+  if (form.channel_type) {
+    config.token_id = form.channel_type
+  }
+  return config
+}
+
 // --- Watchers for provider_type / channel_type ---
 
 watch(
@@ -687,8 +828,13 @@ watch(
       if (!allowed.includes(form.channel_type)) {
         form.channel_type = allowed[0] || 'paypal'
       }
+    } else if (value === 'bepusdt') {
+      const allowed = bepusdtChannelOptions.map((option) => option.value)
+      if (!allowed.includes(form.channel_type)) {
+        form.channel_type = allowed[0] || 'usdt-trc20'
+      }
     } else if (value === 'epusdt') {
-      const allowed = epusdtChannelOptions.map((option) => option.value)
+      const allowed = bepusdtChannelOptions.map((option) => option.value)
       if (!allowed.includes(form.channel_type)) {
         form.channel_type = allowed[0] || 'usdt-trc20'
       }
@@ -696,6 +842,11 @@ watch(
       const allowed = okpayChannelOptions.map((option) => option.value)
       if (!allowed.includes(form.channel_type)) {
         form.channel_type = allowed[0] || 'usdt'
+      }
+    } else if (value === 'dujiaopay') {
+      const allowed = dujiaopayChannelOptions.map((option) => option.value)
+      if (!allowed.includes(form.channel_type)) {
+        form.channel_type = allowed[0] || 'tron-usdt'
       }
     } else if (value === 'tokenpay') {
       form.channel_type = 'usdt'
@@ -793,9 +944,14 @@ watch(
           applyStripeConfig(channel.config_json)
           applyAlipayConfig(channel.config_json)
           applyWechatConfig(channel.config_json)
+          applyBepusdtConfig(channel.config_json)
           applyEpusdtConfig(channel.config_json)
           applyTokenpayConfig(channel.config_json)
           applyOkpayConfig(channel.config_json)
+          applyDujiaoPayConfig(channel.config_json)
+          if (channel.provider_type === 'okpay' && !String(form.channel_type || '').trim()) {
+            form.channel_type = resolveOkpayChannelTypeFromConfig(channel.config_json)
+          }
         } else {
           resetAllConfigs()
         }
@@ -832,29 +988,44 @@ const handleSubmit = async () => {
     } else {
       delete configJson.merchant_key
     }
+    delete configJson.target_currency
+    delete configJson.exchange_rate
     configJson = {
       ...configJson,
       ...buildEpayConfig(),
     }
   } else if (form.provider_type === 'official' && form.channel_type === 'paypal') {
+    delete configJson.target_currency
+    delete configJson.exchange_rate
     configJson = {
       ...configJson,
       ...buildPaypalConfig(),
     }
   } else if (form.provider_type === 'official' && form.channel_type === 'stripe') {
+    delete configJson.target_currency
+    delete configJson.exchange_rate
     configJson = {
       ...configJson,
       ...buildStripeConfig(),
     }
   } else if (form.provider_type === 'official' && form.channel_type === 'alipay') {
+    delete configJson.target_currency
+    delete configJson.exchange_rate
     configJson = {
       ...configJson,
       ...buildAlipayConfig(),
     }
   } else if (form.provider_type === 'official' && form.channel_type === 'wechat') {
+    delete configJson.target_currency
+    delete configJson.exchange_rate
     configJson = {
       ...configJson,
       ...buildWechatConfig(),
+    }
+  } else if (form.provider_type === 'bepusdt') {
+    configJson = {
+      ...configJson,
+      ...buildBepusdtConfig(),
     }
   } else if (form.provider_type === 'epusdt') {
     configJson = {
@@ -867,9 +1038,15 @@ const handleSubmit = async () => {
       ...buildTokenpayConfig(),
     }
   } else if (form.provider_type === 'okpay') {
+    delete configJson.exchange_rate
     configJson = {
       ...configJson,
       ...buildOkpayConfig(),
+    }
+  } else if (form.provider_type === 'dujiaopay') {
+    configJson = {
+      ...configJson,
+      ...buildDujiaoPayConfig(),
     }
   }
 
@@ -880,7 +1057,7 @@ const handleSubmit = async () => {
     channel_type:
       form.provider_type === 'tokenpay'
         ? 'usdt'
-        : form.provider_type === 'epusdt'
+        : form.provider_type === 'bepusdt'
           ? 'usdt-trc20'
           : form.channel_type,
     interaction_mode: form.interaction_mode,
@@ -935,14 +1112,23 @@ const closeModal = () => {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="official">{{ t('admin.paymentChannels.providerTypes.official') }}</SelectItem>
+                <SelectItem value="dujiaopay">
+                  <span class="flex w-full items-center justify-between gap-2">
+                    <span>{{ t('admin.paymentChannels.providerTypes.dujiaopay') }}</span>
+                    <span class="shrink-0 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-emerald-600 dark:text-emerald-400">
+                      {{ t('admin.paymentChannels.providerOfficialCertified') }}
+                    </span>
+                  </span>
+                </SelectItem>
                 <SelectItem value="epay">{{ t('admin.paymentChannels.providerTypes.epay') }}</SelectItem>
+                <SelectItem value="bepusdt">{{ t('admin.paymentChannels.providerTypes.bepusdt') }}</SelectItem>
                 <SelectItem value="epusdt">{{ t('admin.paymentChannels.providerTypes.epusdt') }}</SelectItem>
                 <SelectItem value="okpay">{{ t('admin.paymentChannels.providerTypes.okpay') }}</SelectItem>
                 <SelectItem value="tokenpay">{{ t('admin.paymentChannels.providerTypes.tokenpay') }}</SelectItem>
               </SelectContent>
             </Select>
           </div>
-          <div v-if="form.provider_type !== 'tokenpay' && form.provider_type !== 'epusdt'" class="min-w-0">
+          <div v-if="form.provider_type !== 'tokenpay' && form.provider_type !== 'bepusdt'" class="min-w-0">
             <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.channelType') }}</label>
             <Select v-model="form.channel_type">
               <SelectTrigger class="h-9 w-full">
@@ -989,8 +1175,8 @@ const closeModal = () => {
             <Input v-model="form.max_amount" type="number" step="0.01" min="0" :placeholder="t('admin.paymentChannels.modal.maxAmountPlaceholder')" />
           </div>
           <div class="mt-2 flex flex-col gap-2 sm:mt-6 sm:flex-row sm:items-center">
-            <input v-model="form.hide_amount_out_range" type="checkbox" class="h-4 w-4 accent-primary" />
-            <span class="text-xs text-muted-foreground">{{ t('admin.paymentChannels.modal.hideAmountOutRange') }}</span>
+            <Switch v-model="form.hide_amount_out_range" />
+            <Label class="text-xs text-muted-foreground">{{ t('admin.paymentChannels.modal.hideAmountOutRange') }}</Label>
           </div>
           <div class="min-w-0 md:col-span-2">
             <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.paymentTypes') }}</label>
@@ -1018,8 +1204,8 @@ const closeModal = () => {
             />
           </div>
           <div class="mt-2 flex flex-col gap-2 sm:mt-6 sm:flex-row sm:items-center">
-            <input v-model="form.is_active" type="checkbox" class="h-4 w-4 accent-primary" />
-            <span class="text-xs text-muted-foreground">{{ t('admin.common.enabled') }}</span>
+            <Switch v-model="form.is_active" />
+            <Label class="text-xs text-muted-foreground">{{ t('admin.common.enabled') }}</Label>
           </div>
         </div>
 
@@ -1194,6 +1380,7 @@ const closeModal = () => {
             <div class="min-w-0">
               <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.wechatNotifyUrl') }}</label>
               <Input v-model="wechatConfig.notify_url" :placeholder="t('admin.paymentChannels.modal.wechatNotifyUrlPlaceholder')" />
+              <p class="text-xs text-muted-foreground mt-1">{{ t('admin.paymentChannels.modal.wechatNotifyUrlHint') }}</p>
             </div>
             <div class="min-w-0">
               <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.wechatH5RedirectUrl') }}</label>
@@ -1274,6 +1461,37 @@ const closeModal = () => {
           <div class="mt-3 text-xs text-muted-foreground">{{ t('admin.paymentChannels.modal.alipayHint') }}</div>
         </div>
 
+        <div v-if="form.provider_type === 'bepusdt'" class="min-w-0 rounded-xl border border-border bg-muted/20 p-4 overflow-hidden">
+          <div class="text-sm font-semibold text-foreground mb-3">{{ t('admin.paymentChannels.modal.bepusdtSection') }}</div>
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-2 [&>*]:min-w-0">
+            <div class="min-w-0 md:col-span-2">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.bepusdtGatewayUrl') }}</label>
+              <Input v-model="bepusdtConfig.gateway_url" :placeholder="t('admin.paymentChannels.modal.bepusdtGatewayUrlPlaceholder')" />
+            </div>
+            <div class="min-w-0 md:col-span-2">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.bepusdtAuthToken') }}</label>
+              <Input v-model="bepusdtConfig.auth_token" :placeholder="t('admin.paymentChannels.modal.bepusdtAuthTokenPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.bepusdtTradeType') }}</label>
+              <Input v-model="bepusdtConfig.trade_type" :placeholder="t('admin.paymentChannels.modal.bepusdtTradeTypePlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.bepusdtFiat') }}</label>
+              <Input v-model="bepusdtConfig.fiat" :placeholder="t('admin.paymentChannels.modal.bepusdtFiatPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.bepusdtNotifyUrl') }}</label>
+              <Input v-model="bepusdtConfig.notify_url" :placeholder="t('admin.paymentChannels.modal.bepusdtNotifyUrlPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.bepusdtReturnUrl') }}</label>
+              <Input v-model="bepusdtConfig.return_url" :placeholder="t('admin.paymentChannels.modal.bepusdtReturnUrlPlaceholder')" />
+            </div>
+          </div>
+          <div class="mt-3 text-xs text-muted-foreground">{{ t('admin.paymentChannels.modal.bepusdtHint') }}</div>
+        </div>
+
         <div v-if="form.provider_type === 'epusdt'" class="min-w-0 rounded-xl border border-border bg-muted/20 p-4 overflow-hidden">
           <div class="text-sm font-semibold text-foreground mb-3">{{ t('admin.paymentChannels.modal.epusdtSection') }}</div>
           <div class="grid grid-cols-1 gap-4 md:grid-cols-2 [&>*]:min-w-0">
@@ -1281,17 +1499,25 @@ const closeModal = () => {
               <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.epusdtGatewayUrl') }}</label>
               <Input v-model="epusdtConfig.gateway_url" :placeholder="t('admin.paymentChannels.modal.epusdtGatewayUrlPlaceholder')" />
             </div>
-            <div class="min-w-0 md:col-span-2">
-              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.epusdtAuthToken') }}</label>
-              <Input v-model="epusdtConfig.auth_token" :placeholder="t('admin.paymentChannels.modal.epusdtAuthTokenPlaceholder')" />
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.epusdtPid') }}</label>
+              <Input v-model="epusdtConfig.pid" :placeholder="t('admin.paymentChannels.modal.epusdtPidPlaceholder')" />
             </div>
             <div class="min-w-0">
-              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.epusdtTradeType') }}</label>
-              <Input v-model="epusdtConfig.trade_type" :placeholder="t('admin.paymentChannels.modal.epusdtTradeTypePlaceholder')" />
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.epusdtSecretKey') }}</label>
+              <Input v-model="epusdtConfig.secret_key" :placeholder="t('admin.paymentChannels.modal.epusdtSecretKeyPlaceholder')" />
             </div>
             <div class="min-w-0">
-              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.epusdtFiat') }}</label>
-              <Input v-model="epusdtConfig.fiat" :placeholder="t('admin.paymentChannels.modal.epusdtFiatPlaceholder')" />
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.epusdtToken') }}</label>
+              <Input v-model="epusdtConfig.token" :placeholder="t('admin.paymentChannels.modal.epusdtTokenPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.epusdtNetwork') }}</label>
+              <Input v-model="epusdtConfig.network" :placeholder="t('admin.paymentChannels.modal.epusdtNetworkPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.epusdtCurrency') }}</label>
+              <Input v-model="epusdtConfig.currency" :placeholder="t('admin.paymentChannels.modal.epusdtCurrencyPlaceholder')" />
             </div>
             <div class="min-w-0">
               <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.epusdtNotifyUrl') }}</label>
@@ -1369,6 +1595,41 @@ const closeModal = () => {
             </div>
           </div>
           <div class="mt-3 text-xs text-muted-foreground">{{ t('admin.paymentChannels.modal.okpayHint') }}</div>
+        </div>
+
+        <div v-if="form.provider_type === 'dujiaopay'" class="min-w-0 rounded-xl border border-border bg-muted/20 p-4 overflow-hidden">
+          <div class="text-sm font-semibold text-foreground mb-3">{{ t('admin.paymentChannels.modal.dujiaopaySection') }}</div>
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-2 [&>*]:min-w-0">
+            <div class="min-w-0 md:col-span-2">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.dujiaopayApiBaseUrl') }}</label>
+              <Input v-model="dujiaopayConfig.api_base_url" :placeholder="t('admin.paymentChannels.modal.dujiaopayApiBaseUrlPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.dujiaopayApiKeyId') }}</label>
+              <Input v-model="dujiaopayConfig.api_key_id" :placeholder="t('admin.paymentChannels.modal.dujiaopayApiKeyIdPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.dujiaopayFiatCurrency') }}</label>
+              <Input v-model="dujiaopayConfig.fiat_currency" :placeholder="t('admin.paymentChannels.modal.dujiaopayFiatCurrencyPlaceholder')" />
+            </div>
+            <div class="min-w-0 md:col-span-2">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.dujiaopayApiSecret') }}</label>
+              <Textarea v-model="dujiaopayConfig.api_secret" rows="3" :placeholder="t('admin.paymentChannels.modal.dujiaopayApiSecretPlaceholder')" />
+            </div>
+            <div class="min-w-0 md:col-span-2">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.dujiaopayWebhookSecret') }}</label>
+              <Textarea v-model="dujiaopayConfig.webhook_secret" rows="3" :placeholder="t('admin.paymentChannels.modal.dujiaopayWebhookSecretPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.dujiaopaySuccessUrl') }}</label>
+              <Input v-model="dujiaopayConfig.success_url" :placeholder="t('admin.paymentChannels.modal.dujiaopaySuccessUrlPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.dujiaopayCancelUrl') }}</label>
+              <Input v-model="dujiaopayConfig.cancel_url" :placeholder="t('admin.paymentChannels.modal.dujiaopayCancelUrlPlaceholder')" />
+            </div>
+          </div>
+          <div class="mt-3 text-xs text-muted-foreground">{{ t('admin.paymentChannels.modal.dujiaopayHint') }}</div>
         </div>
 
         <div>

@@ -8,11 +8,16 @@ import type {
   AdminMemberLevel,
   AdminMemberLevelPrice,
   AdminPromotion,
+  AdminWholesalePrice,
   AdminBanner,
   AdminPost,
   AdminPaymentChannel,
   AdminUser,
   AdminSiteConnection,
+  AdminResellerProfileApprovePayload,
+  AdminResellerProductSettingUpdatePayload,
+  AdminResellerReasonPayload,
+  AdminResellerSiteConfigPayload,
 } from './types'
 
 export interface CaptchaPayload {
@@ -27,13 +32,46 @@ export interface AdminLoginRequest {
   captcha_payload?: CaptchaPayload
 }
 
-export interface AdminLoginResponse {
+export interface AdminLoginPasswordResponse {
+  requires_totp: false
   token: string
   user: {
     id: number
     username: string
   }
   expires_at: string
+}
+
+export interface AdminLoginChallengeResponse {
+  requires_totp: true
+  challenge_token: string
+  challenge_expires_at: string
+}
+
+export type AdminLoginResponse = AdminLoginPasswordResponse | AdminLoginChallengeResponse
+
+export interface TwoFAStatus {
+  enabled: boolean
+  enabled_at?: string
+  recovery_codes_remaining: number
+  recovery_codes_total: number
+}
+
+export interface SetupTwoFAResponse {
+  secret: string
+  otpauth_url: string
+  expires_at: string
+}
+
+export interface EnableTwoFAResponse {
+  enabled_at: string
+  recovery_codes: string[]
+}
+
+export interface Verify2FAPayload {
+  challenge_token: string
+  code?: string
+  recovery_code?: string
 }
 
 export interface AdminAuthzPolicy {
@@ -56,6 +94,8 @@ export interface AdminAuthzAdmin {
   last_login_at?: string
   created_at?: string
   roles?: string[]
+  totp_enabled?: boolean
+  totp_enabled_at?: string
 }
 
 export interface AuthzCreateAdminRequest {
@@ -158,6 +198,11 @@ export interface AdminRefundToWalletPayload {
   remark?: string
 }
 
+export interface AdminManualRefundPayload {
+  amount: string
+  remark?: string
+}
+
 export interface AdminBatchCardSecretStatusPayload {
   ids?: number[]
   batch_id?: number
@@ -176,6 +221,15 @@ export interface AdminExportCardSecretsPayload {
   batch_id?: number
   filter?: AdminCardSecretQueryPayload
   format: 'txt' | 'csv'
+}
+
+export interface AdminExportAvailableCardSecretsPayload {
+  product_id: number
+  sku_id?: number
+  batch_id?: number
+  limit: number
+  format: 'txt' | 'csv'
+  delete_after_export?: boolean
 }
 
 export interface AdminCardSecretQueryPayload {
@@ -220,8 +274,33 @@ export interface AdminAffiliateSetting {
   withdraw_channels: string[]
 }
 
+export interface ComplianceStatus {
+  acknowledged: boolean
+  acknowledged_at?: string
+  acknowledged_by_admin_id?: number
+  acknowledged_by_username?: string
+  version?: string
+}
+
+export interface ComplianceAcknowledgePayload {
+  segment1: string
+  segment2: string
+  segment3: string
+}
+
 export const adminAPI = {
   login: (data: AdminLoginRequest) => api.post('/admin/login', data),
+  verify2FA: (data: Verify2FAPayload) => api.post('/admin/login/verify-2fa', data),
+  // 合规声明
+  getComplianceStatus: () => api.get('/admin/compliance/status'),
+  acknowledgeCompliance: (data: ComplianceAcknowledgePayload) =>
+    api.post('/admin/compliance/acknowledge', data),
+  get2FAStatus: () => api.get('/admin/2fa/status'),
+  setup2FA: () => api.post('/admin/2fa/setup', {}),
+  enable2FA: (data: { code: string }) => api.post('/admin/2fa/enable', data),
+  disable2FA: (data: { code?: string; recovery_code?: string }) => api.post('/admin/2fa/disable', data),
+  regenerateRecoveryCodes: (data: { code: string }) => api.post('/admin/2fa/recovery-codes/regenerate', data),
+  resetAdmin2FA: (id: number) => api.post(`/admin/authz/admins/${id}/2fa/reset`, {}),
   getAuthzMe: () => api.get('/admin/authz/me'),
   listAuthzRoles: () => api.get('/admin/authz/roles'),
   listAuthzAdmins: () => api.get("/admin/authz/admins"),
@@ -249,12 +328,15 @@ export const adminAPI = {
   getMedia: (params?: Record<string, unknown>) => api.get('/admin/media', { params }),
   updateMedia: (id: number, data: { name: string }) => api.put(`/admin/media/${id}`, data),
   deleteMedia: (id: number) => api.delete(`/admin/media/${id}`),
+  batchDeleteMedia: (ids: number[]) => api.post('/admin/media/batch-delete', { ids }),
 
   getProducts: (params?: Record<string, unknown>) => api.get('/admin/products', { params }),
   getProduct: (id: number) => api.get(`/admin/products/${id}`),
   createProduct: (data: Partial<AdminProduct>) => api.post('/admin/products', data),
   updateProduct: (id: number, data: Partial<AdminProduct>) => api.put(`/admin/products/${id}`, data),
   patchProduct: (id: number, data: { is_active?: boolean; sort_order?: number; category_id?: number }) => api.patch(`/admin/products/${id}`, data),
+  updateProductWholesalePrices: (id: number, data: { wholesale_prices: AdminWholesalePrice[] }) =>
+    api.patch(`/admin/products/${id}/wholesale-prices`, data),
   deleteProduct: (id: number) => api.delete(`/admin/products/${id}`),
   batchUpdateProductStatus: (ids: number[], isActive: boolean) => api.post('/admin/products/batch-status', { ids, is_active: isActive }),
   batchUpdateProductCategory: (ids: number[], categoryId: number) => api.post('/admin/products/batch-category', { ids, category_id: categoryId }),
@@ -262,12 +344,14 @@ export const adminAPI = {
   getCategories: (params?: Record<string, unknown>) => api.get('/admin/categories', { params }),
   createCategory: (data: Partial<AdminCategory>) => api.post('/admin/categories', data),
   updateCategory: (id: number, data: Partial<AdminCategory>) => api.put(`/admin/categories/${id}`, data),
+  patchCategoryActive: (id: number, isActive: boolean) => api.patch(`/admin/categories/${id}/active`, { is_active: isActive }),
   deleteCategory: (id: number) => api.delete(`/admin/categories/${id}`),
   getPosts: (params?: Record<string, unknown>) => api.get('/admin/posts', { params }),
   getPost: (id: number) => api.get(`/admin/posts/${id}`),
-  createPost: (data: Partial<AdminPost>) => api.post('/admin/posts', data),
-  updatePost: (id: number, data: Partial<AdminPost>) => api.put(`/admin/posts/${id}`, data),
+  createPost: (data: Partial<AdminPost> & { product_ids?: number[] }) => api.post('/admin/posts', data),
+  updatePost: (id: number, data: Partial<AdminPost> & { product_ids?: number[] }) => api.put(`/admin/posts/${id}`, data),
   deletePost: (id: number) => api.delete(`/admin/posts/${id}`),
+  getPostRelatedProducts: (id: number) => api.get(`/admin/posts/${id}/products`),
   getBanners: (params?: Record<string, unknown>) => api.get('/admin/banners', { params }),
   getBanner: (id: number) => api.get(`/admin/banners/${id}`),
   createBanner: (data: Partial<AdminBanner>) => api.post('/admin/banners', data),
@@ -275,6 +359,8 @@ export const adminAPI = {
   deleteBanner: (id: number) => api.delete(`/admin/banners/${id}`),
   getSettings: (params?: Record<string, unknown>) => api.get('/admin/settings', { params }),
   updateSettings: (data: Record<string, unknown>) => api.put('/admin/settings', data),
+  getHomeAnnouncement: () => api.get('/admin/settings', { params: { key: 'home_announcement' } }),
+  updateHomeAnnouncement: (value: Record<string, unknown>) => api.put('/admin/settings', { key: 'home_announcement', value }),
   getSMTPSettings: () => api.get('/admin/settings/smtp'),
   updateSMTPSettings: (data: Record<string, unknown>) => api.put('/admin/settings/smtp', data),
   testSMTPSettings: (data: Record<string, unknown>) => api.post('/admin/settings/smtp/test', data),
@@ -293,6 +379,9 @@ export const adminAPI = {
   updateAffiliateSettings: (data: AdminAffiliateSetting) => api.put('/admin/settings/affiliate', data),
   getPublicConfig: () => api.get('/public/config'),
   getImageCaptcha: () => api.get('/public/captcha/image'),
+  getSystemVersion: () => api.get('/admin/system/version'),
+  checkSystemUpdate: (params?: { owner?: string; repo?: string }) =>
+    api.get('/admin/system/version/check', { params }),
   getDashboardOverview: (params?: Record<string, unknown>) => api.get('/admin/dashboard/overview', { params }),
   getDashboardTrends: (params?: Record<string, unknown>) => api.get('/admin/dashboard/trends', { params }),
   getDashboardRankings: (params?: Record<string, unknown>) => api.get('/admin/dashboard/rankings', { params }),
@@ -322,6 +411,8 @@ export const adminAPI = {
   adjustUserWallet: (id: number, data: AdminAdjustWalletPayload) =>
     api.post(`/admin/users/${id}/wallet/adjust`, data),
   updateUser: (id: number, data: Partial<AdminUser>) => api.put(`/admin/users/${id}`, data),
+  unbindUserTelegram: (id: number) => api.delete(`/admin/users/${id}/oauth/telegram`),
+  resetUser2FA: (id: number) => api.delete(`/admin/users/${id}/2fa`),
   batchUpdateUserStatus: (data: { user_ids: number[]; status: string }) => api.put('/admin/users/batch-status', data),
   getUserCouponUsages: (id: number, params?: Record<string, unknown>) => api.get(`/admin/users/${id}/coupon-usages`, { params }),
   getAffiliateUsers: (params?: Record<string, unknown>) => api.get('/admin/affiliates/users', { params }),
@@ -333,8 +424,61 @@ export const adminAPI = {
   getAffiliateWithdraws: (params?: Record<string, unknown>) => api.get('/admin/affiliates/withdraws', { params }),
   rejectAffiliateWithdraw: (id: number, data: { reason?: string }) => api.post(`/admin/affiliates/withdraws/${id}/reject`, data),
   payAffiliateWithdraw: (id: number) => api.post(`/admin/affiliates/withdraws/${id}/pay`, {}),
+  getResellerOperationsOverview: (params?: Record<string, unknown>) =>
+    api.get('/admin/resellers/operations/overview', { params }),
+  getResellerOperationsFinance: (params?: Record<string, unknown>) =>
+    api.get('/admin/resellers/operations/finance', { params }),
+  getResellerLedgerEntries: (params?: Record<string, unknown>) =>
+    api.get('/admin/resellers/ledger-entries', { params }),
+  getResellerBalanceAccounts: (params?: Record<string, unknown>) =>
+    api.get('/admin/resellers/balance-accounts', { params }),
+  getResellerWithdraws: (params?: Record<string, unknown>) =>
+    api.get('/admin/resellers/withdraws', { params }),
+  rejectResellerWithdraw: (id: number, data: { reason?: string }) =>
+    api.post(`/admin/resellers/withdraws/${id}/reject`, data),
+  payResellerWithdraw: (id: number) =>
+    api.post(`/admin/resellers/withdraws/${id}/pay`, {}),
+  getResellerProfiles: (params?: Record<string, unknown>) =>
+    api.get('/admin/resellers/profiles', { params }),
+  approveResellerProfile: (id: number, data: AdminResellerProfileApprovePayload) =>
+    api.post(`/admin/resellers/profiles/${id}/approve`, data),
+  rejectResellerProfile: (id: number, data: AdminResellerReasonPayload) =>
+    api.post(`/admin/resellers/profiles/${id}/reject`, data),
+  disableResellerProfile: (id: number, data: AdminResellerReasonPayload) =>
+    api.post(`/admin/resellers/profiles/${id}/disable`, data),
+  restoreResellerProfile: (id: number) =>
+    api.post(`/admin/resellers/profiles/${id}/restore`, {}),
+  getResellerDomains: (params?: Record<string, unknown>) =>
+    api.get('/admin/resellers/domains', { params }),
+  approveResellerDomain: (id: number) =>
+    api.post(`/admin/resellers/domains/${id}/approve`, {}),
+  disableResellerDomain: (id: number) =>
+    api.post(`/admin/resellers/domains/${id}/disable`, {}),
+  getResellerSiteConfigs: (params?: Record<string, unknown>) =>
+    api.get('/admin/resellers/site-configs', { params }),
+  getResellerSiteConfig: (resellerId: number) =>
+    api.get(`/admin/resellers/site-configs/${resellerId}`),
+  updateResellerSiteConfig: (resellerId: number, data: AdminResellerSiteConfigPayload) =>
+    api.put(`/admin/resellers/site-configs/${resellerId}`, data),
+  resetResellerSiteConfig: (resellerId: number) =>
+    api.post(`/admin/resellers/site-configs/${resellerId}/reset`, {}),
+  getResellerProductSettings: (params?: Record<string, unknown>) =>
+    api.get('/admin/resellers/product-settings', { params }),
+  getResellerProductSetting: (resellerId: number, productId: number) =>
+    api.get(`/admin/resellers/product-settings/${resellerId}/${productId}`),
+  updateResellerProductSettings: (
+    resellerId: number,
+    productId: number,
+    data: AdminResellerProductSettingUpdatePayload,
+  ) => api.put(`/admin/resellers/product-settings/${resellerId}/${productId}`, data),
+  resetResellerProductSetting: (resellerId: number, productId: number, skuId = 0) =>
+    api.delete(`/admin/resellers/product-settings/${resellerId}/${productId}`, { params: { sku_id: skuId } }),
   refundOrderToWallet: (id: number, data: AdminRefundToWalletPayload) =>
     api.post(`/admin/orders/${id}/refund-to-wallet`, data),
+  manualRefundOrder: (id: number, data: AdminManualRefundPayload) =>
+    api.post(`/admin/orders/${id}/manual-refund`, data),
+  getOrderRefunds: (params?: Record<string, unknown>) => api.get('/admin/order-refunds', { params }),
+  getOrderRefund: (id: number) => api.get(`/admin/order-refunds/${id}`),
   createCoupon: (data: Partial<AdminCoupon>) => api.post('/admin/coupons', data),
   getCoupons: (params?: Record<string, unknown>) => api.get('/admin/coupons', { params }),
   updateCoupon: (id: number, data: Partial<AdminCoupon>) => api.put(`/admin/coupons/${id}`, data),
@@ -363,7 +507,7 @@ export const adminAPI = {
   deleteMemberLevelPrice: (id: number) => api.delete(`/admin/member-level-prices/${id}`),
   setUserMemberLevel: (userId: number, memberLevelId: number) => api.put(`/admin/users/${userId}/member-level`, { member_level_id: memberLevelId }),
   backfillMemberLevels: () => api.post('/admin/member-levels/backfill'),
-  createCardSecretBatch: (data: { product_id: number; sku_id?: number; name?: string; secrets: string[]; batch_no?: string; note?: string }) => api.post('/admin/card-secrets/batch', data),
+  createCardSecretBatch: (data: { product_id: number; sku_id?: number; name?: string; secrets: string[]; batch_no?: string; note?: string; deduplicate?: boolean }) => api.post('/admin/card-secrets/batch', data),
   importCardSecretCSV: (formData: FormData) =>
     api.post('/admin/card-secrets/import', formData),
   getCardSecrets: (params?: Record<string, unknown>) => api.get('/admin/card-secrets', { params }),
@@ -374,6 +518,8 @@ export const adminAPI = {
     api.post('/admin/card-secrets/batch-delete', data),
   exportCardSecrets: (data: AdminExportCardSecretsPayload) =>
     api.post('/admin/card-secrets/export', data, { blob: true }),
+  exportAvailableCardSecrets: (data: AdminExportAvailableCardSecretsPayload) =>
+    api.post('/admin/card-secrets/export-available', data, { blob: true }),
   getCardSecretStats: (params?: Record<string, unknown>) => api.get('/admin/card-secrets/stats', { params }),
   getCardSecretBatches: (params?: Record<string, unknown>) => api.get('/admin/card-secrets/batches', { params }),
   getCardSecretTemplate: () => api.get('/admin/card-secrets/template'),
@@ -402,6 +548,7 @@ export const adminAPI = {
   batchImportByCategory: (data: Record<string, unknown>) => api.post('/admin/product-mappings/batch-import-by-category', data),
   // Procurement Orders
   getProcurementOrders: (params?: Record<string, unknown>) => api.get('/admin/procurement-orders', { params }),
+  getProcurementOrderStats: (params?: Record<string, unknown>) => api.get('/admin/procurement-orders/stats', { params }),
   getProcurementOrder: (id: number) => api.get(`/admin/procurement-orders/${id}`),
   downloadProcurementUpstreamPayload: (id: number) => api.get(`/admin/procurement-orders/${id}/upstream-payload/download`, { blob: true }),
   retryProcurementOrder: (id: number) => api.post(`/admin/procurement-orders/${id}/retry`),
