@@ -15,9 +15,11 @@ import type {
   AdminUser,
   AdminSiteConnection,
   AdminResellerProfileApprovePayload,
+  AdminResellerProfileUpdatePayload,
   AdminResellerProductSettingUpdatePayload,
   AdminResellerReasonPayload,
   AdminResellerSiteConfigPayload,
+  AdminResellerSystemDomainPayload,
 } from './types'
 
 export interface CaptchaPayload {
@@ -440,6 +442,12 @@ export const adminAPI = {
     api.post(`/admin/resellers/withdraws/${id}/pay`, {}),
   getResellerProfiles: (params?: Record<string, unknown>) =>
     api.get('/admin/resellers/profiles', { params }),
+  getResellerProfile: (id: number) =>
+    api.get(`/admin/resellers/profiles/${id}`),
+  updateResellerProfile: (id: number, data: AdminResellerProfileUpdatePayload) =>
+    api.put(`/admin/resellers/profiles/${id}`, data),
+  assignResellerSystemDomain: (id: number, data: AdminResellerSystemDomainPayload) =>
+    api.put(`/admin/resellers/profiles/${id}/system-domain`, data),
   approveResellerProfile: (id: number, data: AdminResellerProfileApprovePayload) =>
     api.post(`/admin/resellers/profiles/${id}/approve`, data),
   rejectResellerProfile: (id: number, data: AdminResellerReasonPayload) =>
@@ -454,6 +462,8 @@ export const adminAPI = {
     api.post(`/admin/resellers/domains/${id}/approve`, {}),
   disableResellerDomain: (id: number) =>
     api.post(`/admin/resellers/domains/${id}/disable`, {}),
+  setPrimaryResellerDomain: (id: number) =>
+    api.post(`/admin/resellers/domains/${id}/set-primary`, {}),
   getResellerSiteConfigs: (params?: Record<string, unknown>) =>
     api.get('/admin/resellers/site-configs', { params }),
   getResellerSiteConfig: (resellerId: number) =>
@@ -471,6 +481,11 @@ export const adminAPI = {
     productId: number,
     data: AdminResellerProductSettingUpdatePayload,
   ) => api.put(`/admin/resellers/product-settings/${resellerId}/${productId}`, data),
+  previewResellerProductSettings: (
+    resellerId: number,
+    productId: number,
+    data: AdminResellerProductSettingUpdatePayload,
+  ) => api.post(`/admin/resellers/product-settings/${resellerId}/${productId}/preview`, data),
   resetResellerProductSetting: (resellerId: number, productId: number, skuId = 0) =>
     api.delete(`/admin/resellers/product-settings/${resellerId}/${productId}`, { params: { sku_id: skuId } }),
   refundOrderToWallet: (id: number, data: AdminRefundToWalletPayload) =>
@@ -603,4 +618,11 @@ export const adminAPI = {
     api.get(`/admin/ads/render/${slotCode}`, { params }),
   reportAdImpression: (data: { tenant: string; client: string; slot_code: string; items: { ad_id: number; impression_token: string }[] }) =>
     api.post('/admin/ads/impression', data),
+
+  // 文章分类
+  getPostCategories: (params?: Record<string, unknown>) => api.get('/admin/post-categories', { params }),
+  createPostCategory: (data: any) => api.post('/admin/post-categories', data),
+  updatePostCategory: (id: number, data: any) => api.put(`/admin/post-categories/${id}`, data),
+  deletePostCategory: (id: number) => api.delete(`/admin/post-categories/${id}`),
+  patchPostCategoryStatus: (id: number, is_active: boolean) => api.patch(`/admin/post-categories/${id}/status`, { is_active }),
 }

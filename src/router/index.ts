@@ -126,7 +126,17 @@ const routes = [
         meta: { permission: 'GET:/admin/users/:id' },
       },
       {
+        path: 'posts/categories',
+        name: 'postCategories',
+        component: () => import('@/views/admin/PostCategories.vue'),
+        meta: { permission: 'GET:/admin/post-categories' },
+      },
+      {
         path: 'posts',
+        redirect: '/posts/blog',
+      },
+      {
+        path: 'posts/:type(blog|notice)',
         name: 'posts',
         component: () => import('@/views/admin/Posts.vue'),
         meta: { permission: 'GET:/admin/posts' },
@@ -219,6 +229,12 @@ const routes = [
         name: 'resellers-profiles',
         component: () => import('@/views/admin/ResellerProfiles.vue'),
         meta: { permission: 'GET:/admin/resellers/profiles' },
+      },
+      {
+        path: 'resellers/profiles/:id',
+        name: 'resellers-profile-detail',
+        component: () => import('@/views/admin/ResellerProfileDetail.vue'),
+        meta: { permission: 'GET:/admin/resellers/profiles/:id' },
       },
       {
         path: 'resellers/domains',
@@ -376,6 +392,7 @@ const PAYMENT_PROTECTED_ROUTE_NAMES = new Set<string>([
   'reconciliation',
   'affiliates-withdraws',
   'affiliates-commissions',
+  'resellers-operations',
   'resellers-ledger-entries',
   'resellers-balance-accounts',
   'resellers-withdraws',
