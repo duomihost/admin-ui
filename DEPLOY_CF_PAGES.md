@@ -27,6 +27,13 @@
 
 注意：以上为构建时变量，修改后需要重新触发部署。
 
+### 跨域（CORS）要求
+
+Pages 域名与 API 域名不同源，浏览器会先发预检请求。前端每个请求都带 `X-Lang`、登录后还带
+`Authorization`，后端 `config.yml` 的 `cors.allowed_headers` 必须同时包含这两项，否则登录页
+会报 `Failed to fetch`（控制台提示 `Request header field x-lang is not allowed by
+Access-Control-Allow-Headers`，见 Issue #2）。改完配置需重启后端。
+
 ## 4. SPA 路由回退
 
 本仓库已新增 `public/_redirects`：
